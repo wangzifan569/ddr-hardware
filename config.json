@@ -1,0 +1,8 @@
+{
+  "ddr": {
+    "destIPRepoPath": "generated/ip",
+    "destSrcPath": "generated/rtl",
+    "moniterDelay": 6,
+    "projectGeneration": "ultrascale"
+  }
+}
