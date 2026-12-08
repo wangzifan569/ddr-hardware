@@ -1,77 +1,82 @@
-# DDR Hardware
+# DDR hardware project
 
-Chisel-based DDR4 performance testing hardware for the AMD Alveo U200.
+A DDR4 performance testing project on the Xilinx Alveo U200 (`xcu200`). The hardware is written in Chisel and generates `DDRU200Top.sv`. A SystemVerilog wrapper, `U200BoardTop.sv`, connects the generated design to the board-level DDR4 interface.
 
-This repository contains the hardware sources, board wrapper, constraints, and Vivado IP configurations. Data analysis scripts and experiment results are maintained in [ddr-software](https://github.com/wangzifan569/ddr-software).
+The development environment uses Vivado **2025.1**, Mill **0.9.12**, Java **11**, and Python **3.10.12**. The Mill build specifies Scala **2.12.13** and Chisel **3.4.4**.
 
-## Contents
+The corresponding data processing scripts, experiment results, and plotting instructions are available in [ddr-software](https://github.com/wangzifan569/ddr-software).
 
-- [Environment](#environment)
-- [Repository Structure](#repository-structure)
-- [Generate RTL](#generate-rtl)
-- [Vivado Integration](#vivado-integration)
-- [Board Experiments](#board-experiments)
-- [Acknowledgements](#acknowledgements)
+## Repository structure
 
-## Environment
+- [build.sc](build.sc): Mill build definition. It declares the `common`, `ddr`, and `project_foo` modules. The DDR RTL generation flow uses the `ddr` module.
+- [postElaborating.py](postElaborating.py): Invokes Chisel elaboration, post-processes the generated SystemVerilog, and prints Tcl commands for debug IP creation when requested.
+- [config.json](config.json): Output paths and debug configuration used by the generation script.
+- [ddr/](ddr/): DDR hardware source code.
+  - [src/Elaborate.scala](ddr/src/Elaborate.scala): RTL generation entry point, including the `DDRU200Top` and `DDRTOP` targets.
+  - [src/DDRU200Top.scala](ddr/src/DDRU200Top.scala): U200 DDR design top module.
+  - [src/DDRU200Driver.scala](ddr/src/DDRU200Driver.scala): U200 DDR test driver implementation.
+  - [src/DDRU200Perf.scala](ddr/src/DDRU200Perf.scala): U200 DDR performance test implementation.
+  - [src/DDR4_mig_blackbox.scala](ddr/src/DDR4_mig_blackbox.scala): Chisel black-box interface for the DDR4 MIG IP.
+  - [src/Interface.scala](ddr/src/Interface.scala): Interface definitions used by the DDR design.
+  - [src/DDRTOP.scala](ddr/src/DDRTOP.scala), [src/DDR_driver.scala](ddr/src/DDR_driver.scala), and [src/DDRSeqPerf.scala](ddr/src/DDRSeqPerf.scala): Additional DDR top-level, driver, and performance test sources.
+  - [U200BoardTop.sv](ddr/U200BoardTop.sv): Board-level wrapper that instantiates `DDRU200Top`.
+- [common/](common/): Shared Chisel hardware library.
+  - [src/axi/](common/src/axi/): AXI-related components.
+  - [src/storage/](common/src/storage/): Queues and storage components.
+  - [src/connection/](common/src/connection/): Connection and routing components.
+  - [sv/TESTER.sv](common/sv/TESTER.sv): Shared verification component.
+  - [tb/](common/tb/): Shared testbench examples.
+- [ip/](ip/): IP configurations copied from the working U200 board project.
+  - [DDR4_mig_blackbox/DDR4_mig_blackbox.xci](ip/DDR4_mig_blackbox/DDR4_mig_blackbox.xci): DDR4 memory controller.
+  - [ila_u200_status_inner/ila_u200_status_inner.xci](ip/ila_u200_status_inner/ila_u200_status_inner.xci): ILA for capturing test status and counters.
+  - [vio_u200_control_inner/vio_u200_control_inner.xci](ip/vio_u200_control_inner/vio_u200_control_inner.xci): VIO for controlling the test.
+- [constraints/](constraints/): Board constraints.
+  - [u200_board_clock.xdc](constraints/u200_board_clock.xdc): Differential board clock pins and input clock timing.
+  - [u200_clock_route.xdc](constraints/u200_clock_route.xdc): Implementation clock-routing constraint.
+- [.gitignore](.gitignore): Excludes generated RTL, build caches, and FPGA build products from normal Git tracking.
 
-The original development environment uses:
+## DDR example project
 
-| Tool | Version |
-| --- | --- |
-| Java | OpenJDK 11.0.33.1 |
-| Mill | 0.9.12 |
-| Python | 3.10.12 |
-| Vivado | 2025.1 |
-| Scala | 2.12.13 |
-| Chisel | 3.4.4 |
+### Workflow
 
-Target board: Alveo U200.
+The following workflow targets the Alveo U200 and generates the `DDRU200Top` design.
 
-Target FPGA part: `xcu200-fsgd2104-2-e`.
+The original Vivado project has been tested on the board. The steps below document the intended workflow for the reorganized repository; a complete clean build from this repository has not yet been validated.
 
-The Scala and Chisel versions are specified in `build.sc`.
+#### 1. Prepare the tools
 
-## Repository Structure
-
-```text
-ddr-hardware/
-├── common/                     # Shared Chisel modules
-├── constraints/
-│   ├── u200_board_clock.xdc
-│   └── u200_clock_route.xdc
-├── ddr/
-│   ├── src/                    # DDR controller integration and test logic
-│   └── U200BoardTop.sv          # Board-level wrapper
-├── ip/
-│   ├── DDR4_mig_blackbox/       # DDR4 controller configuration
-│   ├── ila_u200_status_inner/   # Status capture configuration
-│   └── vio_u200_control_inner/  # Runtime control configuration
-├── .gitignore
-├── build.sc
-├── config.json
-└── postElaborating.py
-```
-
-## Generate RTL
-
-Run the following commands from the repository root on Linux, with Java, Mill, and Python available:
+Install the tool versions listed above and ensure Java, Mill, and Python are available in the Linux terminal:
 
 ```bash
-mkdir -p generated/ip generated/rtl
-python3 postElaborating.py ddr DDRU200Top -p -t
+java -version
+mill --version
+python3 --version
 ```
 
-The script invokes Mill to elaborate `DDRU200Top`, processes the generated SystemVerilog, and adds the debug wrappers described by the design.
+Vivado must include support for the target FPGA:
 
-- `Verilog/` contains the elaboration output.
-- `generated/rtl/` receives the processed RTL according to `config.json`.
-- `-p` enables post-processing.
-- `-t` prints the debug IP creation Tcl commands.
+```text
+xcu200-fsgd2104-2-e
+```
 
-Printing Tcl commands does not execute them in Vivado.
+#### 2. Download the hardware repository
 
-The repository configuration uses relative output paths:
+Create a workspace and clone the repository:
+
+```bash
+mkdir -p ~/ddr_projects
+cd ~/ddr_projects
+git clone https://github.com/wangzifan569/ddr-hardware.git
+cd ddr-hardware
+```
+
+Access to the private repository requires GitHub authentication.
+
+The repository includes the shared `common/` sources, so a separate submodule download is not required.
+
+#### 3. Check the generation configuration
+
+The repository already includes `config.json`:
 
 ```json
 {
@@ -84,39 +89,158 @@ The repository configuration uses relative output paths:
 }
 ```
 
-The spelling `moniterDelay` follows the existing script interface.
+- `destSrcPath` specifies the destination for processed RTL.
+- `moniterDelay` configures the ILA input pipeline stages when generating debug IP Tcl.
+- `projectGeneration` selects the FPGA generation used by the script.
+- `destIPRepoPath` is retained by the configuration interface; the current script does not automatically import or generate Vivado IP at this path.
 
-## Vivado Integration
+Paths are relative to the directory from which the script is run. Run the generation commands from the repository root.
 
-The board-level top module is `U200BoardTop`, which instantiates `DDRU200Top`.
+Create the output directories:
 
-The hardware integration uses:
+```bash
+mkdir -p generated/ip generated/rtl
+```
 
-- Processed `DDRU200Top` RTL and its required modules.
-- `ddr/U200BoardTop.sv`.
-- The DDR4 MIG, ILA, and VIO IP configurations under `ip/`.
-- `constraints/u200_board_clock.xdc`.
-- `constraints/u200_clock_route.xdc`.
+#### 4. Generate the SystemVerilog
 
-The board clock constraint specifies an approximately 300 MHz differential input clock. The clock-routing constraint is intended for implementation.
+Run:
 
-The XCI files were copied from the working board project. They may retain generated-output paths from that project; review these paths when importing the IP into a new Vivado project and regenerate the required output products.
+```bash
+python3 postElaborating.py ddr DDRU200Top -t -p
+```
 
-The original board project has been tested on hardware. A clean build using only this reorganized repository has not yet been validated, and an automated Vivado project recreation script is not currently included.
+The script invokes the Mill `ddr.run` target with `DDRU200Top` as the generation argument.
 
-## Board Experiments
+- Chisel elaboration output is written under `Verilog/`.
+- Processed RTL is written under `generated/rtl/`.
+- `-p` enables post-processing, including debug wrapper generation.
+- `-t` prints the debug IP creation Tcl commands.
 
-The recorded board experiments use the RCB address mapping with:
+Check the command output for compilation errors and confirm that the processed `DDRU200Top.sv` has been generated before continuing.
 
-- 512-byte bursts.
-- 512 bursts per direction.
-- Strides of 512 bytes and 65536 bytes.
-- Mixed read/write traffic with data verification.
+Use the processed RTL for board integration so that the required debug wrappers are included.
 
-Board captures, bandwidth calculations, and plotting instructions are available in [ddr-software](https://github.com/wangzifan569/ddr-software).
+#### 5. Create the Vivado project
 
-Generated bitstreams, debug probe files, build caches, and implementation checkpoints are excluded from this repository.
+Open Vivado **2025.1** and create an **RTL Project**.
+
+Use the following settings:
+
+| Setting | Value |
+| --- | --- |
+| Project name | `u200_board_test` |
+| Example project location | `~/ddr_projects/vivado/` |
+| FPGA part | `xcu200-fsgd2104-2-e` |
+| Top module | `U200BoardTop` |
+
+Keep the Vivado project separate from the source repository.
+
+Add the processed RTL from `generated/rtl/` and the board wrapper:
+
+```text
+ddr/U200BoardTop.sv
+```
+
+Include any additional RTL files required by the generated design. Avoid adding both the unprocessed and processed versions of the same module.
+
+#### 6. Import the IP configurations
+
+Add these three XCI files to the Vivado project:
+
+```text
+ip/DDR4_mig_blackbox/DDR4_mig_blackbox.xci
+ip/ila_u200_status_inner/ila_u200_status_inner.xci
+ip/vio_u200_control_inner/vio_u200_control_inner.xci
+```
+
+Use **Add Sources → Add or Create Design Sources** and copy the IP sources into the new project.
+
+Review **Report IP Status** and generate the required IP output products.
+
+The XCI files retain configuration information from the original board project, including generated-output paths. Check these paths and resolve any IP status or missing-file issues before synthesis.
+
+The `-t` option in the Python script prints an alternative way to create debug IP. When importing the supplied ILA and VIO XCI files, do not also run commands that create duplicate IP with the same names.
+
+#### 7. Add the constraints and set the top module
+
+Add the following files through **Add Sources → Add or Create Constraints**:
+
+```text
+constraints/u200_board_clock.xdc
+constraints/u200_clock_route.xdc
+```
+
+Use these constraint settings:
+
+| File | Synthesis | Implementation |
+| --- | --- | --- |
+| `u200_board_clock.xdc` | Enabled | Enabled |
+| `u200_clock_route.xdc` | Disabled | Enabled |
+
+The board clock file assigns the differential clock ports to `AY37` and `AY38` and specifies a period of `3.333333 ns`, approximately 300 MHz.
+
+The routing constraint refers to:
+
+```text
+dut/DDR0/DDR0_io_ref_clk
+```
+
+Confirm that this hierarchy exists in the design used for implementation.
+
+Set `U200BoardTop` as the top module and check the source hierarchy for missing modules or unresolved IP.
+
+Use the supplied board clock constraint for this design. Do not add the old example-design 100 MHz clock constraint to the same input port.
+
+#### 8. Generate the bitstream
+
+After resolving source, IP, and constraint issues:
+
+1. Run synthesis.
+2. Run implementation.
+3. Review timing and design rule reports.
+4. Generate the bitstream.
+
+Resolve critical warnings and timing failures before treating the build as ready for board testing.
+
+Keep the generated `.bit` file and its matching `.ltx` debug probe file together. These build products are excluded by `.gitignore`.
+
+### Board verification
+
+1. Connect the U200 board and open Vivado **Hardware Manager**.
+2. Open the hardware target.
+3. Program the device with the generated bitstream and matching debug probe file.
+4. Open the VIO and ILA instances.
+5. Wait for DDR calibration to complete.
+6. Apply the test reset and run sequence through VIO.
+7. Capture the test status and counters through ILA.
+
+A completed successful test should show:
+
+- DDR calibration completed.
+- Test completion asserted.
+- Failure indication deasserted.
+
+Interpret the report signal according to the test sequence; a completion pulse may no longer be visible in a later capture.
+
+Export the ILA capture as CSV for analysis. Capture files, bandwidth calculations, and plotting instructions are maintained in [ddr-software](https://github.com/wangzifan569/ddr-software).
+
+### Recorded experiment configuration
+
+The recorded U200 board experiments use:
+
+| Parameter | Value |
+| --- | --- |
+| Address mapping | RCB |
+| AXI data width | 512 bits |
+| Burst size | 512 bytes |
+| Burst count | 512 per direction |
+| Tested strides | 512 bytes and 65536 bytes |
+| Traffic | Mixed reads and writes |
+| Verification | Data checking |
+
+These values describe the recorded experiments. Check the hardware source parameters before generating a new design.
 
 ## Acknowledgements
 
-This project builds on the existing DDR project and shared Chisel hardware library. Original source notices and attribution should be retained.
+The project uses an existing DDR codebase and shared Chisel components. Preserve the original copyright notices, license information, and attribution included with those sources.
