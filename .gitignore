@@ -1,0 +1,26 @@
+# Mill build output
+out/
+.bsp/
+.metals/
+
+# Generated hardware
+Verilog/
+generated/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Vivado temporary files
+.Xil/
+*.jou
+*.log
+*.str
+
+# FPGA build products
+*.bit
+*.ltx
+*.dcp
+
+# Local backup files
+*.bak
