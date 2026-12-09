@@ -39,9 +39,8 @@ The corresponding data processing scripts, experiment results, and plotting inst
 
 ### Workflow
 
-The following workflow targets the Alveo U200 and generates the `DDRU200Top` design.
+The original Vivado project has been tested on the U200 board. In a separate project created from this repository, RTL generation, source and constraint import, IP output generation, and Vivado syntax checking have completed successfully. Synthesis, implementation, timing closure, and board operation of this recreated project have not yet been verified.
 
-The original Vivado project has been tested on the board. The steps below document the intended workflow for the reorganized repository; a complete clean build from this repository has not yet been validated.
 
 #### 1. Prepare the tools
 
@@ -132,7 +131,16 @@ Use the following settings:
 | Project name | `u200_board_test` |
 | Example project location | `~/ddr_projects/vivado/` |
 | FPGA part | `xcu200-fsgd2104-2-e` |
+| Board part | `xilinx.com:au200:part0:1.3` |
 | Top module | `U200BoardTop` |
+
+Set the project board part before importing the IP configurations:
+
+```tcl
+set_property board_part xilinx.com:au200:part0:1.3 [current_project]
+```
+
+Selecting only the FPGA part is insufficient for the supplied board-dependent MIG configuration.
 
 Keep the Vivado project separate from the source repository.
 
