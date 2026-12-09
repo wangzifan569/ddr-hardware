@@ -300,4 +300,10 @@ These values describe the recorded experiments. Check the hardware source parame
 
 ## Acknowledgements
 
-The project uses an existing DDR codebase and shared Chisel components. Preserve the original copyright notices, license information, and attribution included with those sources.
+This project builds on the following codebases:
+
+- [lbx1282/ddr](https://github.com/lbx1282/ddr): Original DDR project used as the starting point for this work.
+- [carlzhang4/common](https://github.com/carlzhang4/common): Shared Chisel components included in the `common/` directory.
+- [RC4ML/chisel-template](https://github.com/RC4ML/chisel-template): Chisel project template and build infrastructure.
+
+Thanks to the original authors and contributors. Original copyright notices and license information included with the source files are retained.
