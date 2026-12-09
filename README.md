@@ -215,23 +215,72 @@ Keep the generated `.bit` file and its matching `.ltx` debug probe file together
 
 ### Board verification
 
-1. Connect the U200 board and open Vivado **Hardware Manager**.
-2. Open the hardware target.
-3. Program the device with the generated bitstream and matching debug probe file.
-4. Open the VIO and ILA instances.
-5. Wait for DDR calibration to complete.
-6. Apply the test reset and run sequence through VIO.
-7. Capture the test status and counters through ILA.
+Program the U200 through Vivado Hardware Manager using the bitstream and its matching `.ltx` debug probe file.
 
-A completed successful test should show:
+#### VIO controls
 
-- DDR calibration completed.
-- Test completion asserted.
-- Failure indication deasserted.
+The `vio_u200_control_inner` instance provides two 1-bit outputs:
 
-Interpret the report signal according to the test sequence; a completion pulse may no longer be visible in a later capture.
+| VIO port | Signal | Function |
+| --- | --- | --- |
+| `probe_out0` | `runEnable` | `0`: hold the performance test in reset; `1`: enable the test |
+| `probe_out1` | `resetDDR` | `1`: assert DDR controller reset; `0`: release manual reset |
 
-Export the ILA capture as CSV for analysis. Capture files, bandwidth calculations, and plotting instructions are maintained in [ddr-software](https://github.com/wangzifan569/ddr-software).
+Commit each VIO output change to the device. Editing a displayed value alone may not apply it.
+
+The run signal passes through two synchronization stages in the DDR user clock domain before reaching the test logic.
+
+#### ILA status signals
+
+The `ila_u200_status_inner` instance uses the DDR user clock and captures the following signals:
+
+| ILA port | Signal | Width |
+| --- | --- | --- |
+| `probe0` | `calib_complete` | 1 bit |
+| `probe1` | `user_rst` | 1 bit |
+| `probe2` | `runSync` | 1 bit |
+| `probe3` | `done` | 1 bit |
+| `probe4` | `failed` | 1 bit |
+| `probe5` | `report` | 1 bit |
+| `probe6` | `writeCycles` | 64 bits |
+| `probe7` | `readCycles` | 64 bits |
+| `probe8` | `burstBytes` | 32 bits |
+| `probe9` | `strideBytes` | 32 bits |
+| `probe10` | `totalBeats` | 32 bits |
+| `probe11` | `readTransactions` | 32 bits |
+
+The supplied ILA configuration uses a capture depth of 1024 samples and six input pipeline stages. Allow for this observation latency when interpreting captured transitions.
+
+#### Run a test
+
+1. Set `runEnable = 0` and `resetDDR = 0`, and commit the VIO outputs.
+2. To reset the DDR controller, set `resetDDR = 1` and commit, then set it back to `0` and commit.
+3. Wait for DDR calibration. Use an immediate ILA capture to confirm `calib_complete = 1` and `user_rst = 0`. The ILA uses the DDR user clock, so capture availability depends on that clock being active.
+4. Configure the ILA trigger for `done` (`probe3`) equal to `1`. Place the trigger near the middle of the capture window to retain samples around completion.
+5. Arm the ILA before starting the test.
+6. Set `runEnable = 1` and commit. After synchronization, the performance test is released from reset.
+7. Wait for the ILA trigger and inspect the captured status and counters.
+8. Keep `runEnable = 1` while inspecting and exporting the results. Setting it to `0` resets the performance test logic.
+
+A successful completed test should show:
+
+```text
+calib_complete = 1
+user_rst       = 0
+runSync        = 1
+done           = 1
+failed         = 0
+```
+
+`report` may be a pulse rather than a persistent completion flag. A later sample with `report = 0` alone does not indicate failure.
+
+Export the ILA capture as CSV. Analysis scripts and recorded results are available in [ddr-software](https://github.com/wangzifan569/ddr-software).
+
+#### Repeat a test
+
+Set `runEnable = 0` and commit to reset the performance test. Re-arm the ILA, then set `runEnable = 1` and commit to start another run.
+
+A DDR controller reset is not required for every repeat while calibration remains complete and the controller is operating normally.
 
 ### Recorded experiment configuration
 
