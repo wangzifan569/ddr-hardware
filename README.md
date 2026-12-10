@@ -306,4 +306,4 @@ This project builds on the following codebases:
 - [carlzhang4/common](https://github.com/carlzhang4/common): Shared Chisel components included in the `common/` directory.
 - [RC4ML/chisel-template](https://github.com/RC4ML/chisel-template): Chisel project template and build infrastructure.
 
-Thanks to the original authors and contributors. Original copyright notices and license information included with the source files are retained.
+
