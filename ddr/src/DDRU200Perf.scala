@@ -11,6 +11,10 @@ import common.axi._
 class DDRU200Perf extends Module {
   val io = IO(new Bundle {
     val axi = new AXI(34, 512, 4, 0, 8)
+    val modeSelect = Input(UInt(2.W))
+    val testMode = Output(UInt(2.W))
+    val burstSelect = Input(UInt(2.W))
+    val strideSelect = Input(UInt(4.W))
     val done = Output(Bool())
     val failed = Output(Bool())
     val report = Output(Bool())
@@ -32,11 +36,14 @@ class DDRU200Perf extends Module {
   })
   dontTouch(io)
   val bursts = 512
-  val smokeTest = true // Set false with TB SMOKE_TEST=0 after the two-point trial.
+  // Parameters are captured once at test start.
   val init :: prefill :: mixedInit :: mixed :: verifyInit :: verify :: report :: advance :: done :: Nil = Enum(9)
   val state = RegInit(init)
-  val burstIndex = RegInit((if (smokeTest) 3 else 0).U(2.W))
-  val strideIndex = RegInit((if (smokeTest) 10 else 0).U(4.W))
+  // 0=mixed, 1=read-only, 2=write-only.
+  val mode = RegInit(0.U(2.W))
+  val measuredReadTransactions = RegInit(0.U(32.W))
+  val burstIndex = RegInit(3.U(2.W))
+  val strideIndex = RegInit(10.U(4.W))
   val beats = (1.U(4.W) << burstIndex)(3, 0)
   val burstBytes = (64.U(32.W) << burstIndex)(31, 0)
   val strideBytes = (64.U(32.W) << strideIndex)(31, 0)
@@ -75,9 +82,32 @@ class DDRU200Perf extends Module {
   val rOffset = RegInit(0.U(4.W))
   val rSegmentBeat = RegInit(0.U(4.W))
 
+  // All read requests use ID 0, so responses preserve request order.
+  // Track physical AXI bursts, including any 4 KiB splits.
+  val readIssueTimes = Mem(1024, UInt(64.W))
+  val readLatencySum = RegInit(0.U(64.W))
+  val readServiceSum = RegInit(0.U(64.W))
+
+  when(state === mixed && io.axi.ar.fire()) {
+    assert(arCount < 1024.U, "Read timestamp storage exhausted")
+    readIssueTimes.write(arCount(9, 0), time)
+  }
+  when(state === mixed && io.axi.r.fire()) {
+    val elapsed = time - readIssueTimes(rTransactions(9, 0))
+    when(rSegmentBeat === 0.U) {
+      readLatencySum := readLatencySum + elapsed
+    }
+    when(io.axi.r.bits.last.asBool) {
+      readServiceSum := readServiceSum + elapsed
+    }
+  }
+
+
   def address(logical: UInt, offset: UInt): UInt = {
-    val base = (logical * strideBytes) & "h0fffffff".U
-    (base + offset * 64.U).pad(34)
+    // Calculate in 64-byte beats, preserving the 256 MiB wrap.
+    val baseBeat = (logical.pad(22) << strideIndex)(21, 0)
+    val beatAddress = baseBeat +& offset
+    Cat(0.U(5.W), beatAddress, 0.U(6.W))
   }
   def segmentLength(logical: UInt, offset: UInt): UInt = {
     val addr = address(logical, offset)
@@ -95,12 +125,31 @@ class DDRU200Perf extends Module {
   // Separate 256 MiB windows prevent mixed reads/writes from racing.
   val writeBase = Mux(state === prefill, 0.U(34.W), "h10000000".U(34.W))
   val readBase = Mux(state === verify, "h10000000".U(34.W), 0.U(34.W))
-  val writing = state === prefill || state === mixed
-  val reading = state === mixed || state === verify
+  val writing = state === prefill || (state === mixed && mode =/= 1.U)
+  val reading = (state === mixed && mode =/= 2.U) || state === verify
   val awAddress = writeBase + address(awLogical, awOffset)
   val wAddress = writeBase + address(wLogical, wOffset) + wSegmentBeat * 64.U
   val arAddress = readBase + address(arLogical, arOffset)
   val rAddress = readBase + address(rLogical, rOffset) + rSegmentBeat * 64.U
+  // Capture accepted read data and its expected value together.
+  // Compare on the following cycle without delaying AXI handshakes.
+  val checkValid = RegNext(io.axi.r.fire(), false.B)
+  val checkData = RegEnable(io.axi.r.bits.data, io.axi.r.fire())
+  val checkExpected = RegEnable(dataAt(rAddress), io.axi.r.fire())
+  val checkMetaBad = RegEnable(
+    io.axi.r.bits.resp =/= 0.U ||
+    io.axi.r.bits.id =/= 0.U ||
+    io.axi.r.bits.last.asBool =/= (rSegmentBeat === rLength - 1.U),
+    io.axi.r.fire()
+  )
+  val checkDataBad = (0 until 8).map { i =>
+    checkData(64 * i + 63, 64 * i) =/=
+      checkExpected(64 * i + 63, 64 * i)
+  }.reduce(_ || _)
+  when(checkValid) {
+    readFailed := readFailed || checkDataBad || checkMetaBad
+  }
+
   io.axi.init()
   io.axi.aw.valid := writing && awLogical < bursts.U
   io.axi.aw.bits.addr := awAddress
@@ -164,10 +213,6 @@ class DDRU200Perf extends Module {
   }
   when(io.axi.r.fire()) {
     assert(rTransactions < arCount, "R without accepted AR")
-    val expected = dataAt(rAddress)
-    readFailed := readFailed || io.axi.r.bits.data =/= expected ||
-      io.axi.r.bits.resp =/= 0.U || io.axi.r.bits.id =/= 0.U ||
-      io.axi.r.bits.last.asBool =/= (rSegmentBeat === rLength - 1.U)
     rCount := rCount + 1.U
     when(rSegmentBeat === rLength - 1.U) {
       rTransactions := rTransactions + 1.U
@@ -188,6 +233,12 @@ class DDRU200Perf extends Module {
   }
   switch(state) {
     is(init) {
+      assert(io.modeSelect <= 2.U, "modeSelect must be 0..2")
+      mode := io.modeSelect
+      measuredReadTransactions := 0.U
+      assert(io.strideSelect <= 10.U, "strideSelect must be 0..10")
+      burstIndex := io.burstSelect
+      strideIndex := io.strideSelect
       awLogical := 0.U; awOffset := 0.U
       wLogical := 0.U; wOffset := 0.U; wSegmentBeat := 0.U
       arLogical := 0.U; arOffset := 0.U
@@ -205,6 +256,8 @@ class DDRU200Perf extends Module {
       }
     }
     is(mixedInit) {
+      readLatencySum := 0.U
+      readServiceSum := 0.U
       awLogical := 0.U; awOffset := 0.U
       wLogical := 0.U; wOffset := 0.U; wSegmentBeat := 0.U
       arLogical := 0.U; arOffset := 0.U
@@ -217,36 +270,72 @@ class DDRU200Perf extends Module {
       state := mixed
     }
     is(mixed) {
-      // Include the final B response and final read beat in the common interval.
-      val writeFinished = awLogical === bursts.U && wLogical === bursts.U &&
-        (bCount === awCount || (io.axi.b.fire() && bCount + 1.U === awCount))
-      val readFinished = arLogical === bursts.U &&
-        (rLogical === bursts.U || (io.axi.r.fire() && rCount === totalBeats - 1.U))
+      val writeFinished = mode === 1.U ||
+        (awLogical === bursts.U && wLogical === bursts.U &&
+          (bCount === awCount ||
+            (io.axi.b.fire() && bCount + 1.U === awCount)))
+      val readFinished = mode === 2.U ||
+        (arLogical === bursts.U &&
+          (rLogical === bursts.U ||
+            (io.axi.r.fire() && rCount === totalBeats - 1.U)))
       when(writeFinished && readFinished) {
-        writeCycles := time - phaseStart + 1.U
-        readCycles := time - phaseStart + 1.U
-        assert(overlapCycles =/= 0.U, "No simultaneous outstanding reads and writes")
-        assert(!failed, "Mixed data/response error")
+        val elapsed = time - phaseStart + 1.U
+        writeCycles := Mux(mode === 1.U, 0.U, elapsed)
+        readCycles := Mux(mode === 2.U, 0.U, elapsed)
+        when(mode === 0.U) {
+          assert(overlapCycles =/= 0.U,
+            "No simultaneous outstanding reads and writes")
+        }
         state := verifyInit
       }
     }
     is(verifyInit) {
-      assert(awCount === bCount && arCount === rTransactions && awCount === arCount,
-        "Incorrect mixed physical counts")
-      assert(wCount === totalBeats && rCount === totalBeats, "Incorrect mixed beat counts")
-      arLogical := 0.U; arOffset := 0.U
-      rLogical := 0.U; rOffset := 0.U; rSegmentBeat := 0.U
-      arCount := 0.U; rCount := 0.U; rTransactions := 0.U
-      state := verify
+      assert(!failed, "Measured phase data/response error")
+      when(mode =/= 1.U) {
+        assert(awCount === bCount && wCount === totalBeats,
+          "Incorrect measured write counts")
+      }.otherwise {
+        assert(awCount === 0.U && wCount === 0.U && bCount === 0.U,
+          "Unexpected writes in read-only phase")
+      }
+      when(mode =/= 2.U) {
+        assert(arCount === rTransactions && rCount === totalBeats,
+          "Incorrect measured read counts")
+      }.otherwise {
+        assert(arCount === 0.U && rCount === 0.U,
+          "Unexpected reads in write-only phase")
+      }
+      when(mode === 0.U) {
+        assert(awCount === arCount, "Mixed physical counts differ")
+      }
+      measuredReadTransactions := rTransactions
+
+      when(mode === 1.U) {
+        // The measured reads already checked A.
+        state := report
+      }.otherwise {
+        // Check B after measured writes; exclude this from timing/latency.
+        arLogical := 0.U; arOffset := 0.U
+        rLogical := 0.U; rOffset := 0.U; rSegmentBeat := 0.U
+        arCount := 0.U; rCount := 0.U; rTransactions := 0.U
+        state := verify
+      }
     }
     is(verify) {
       when(arLogical === bursts.U && rLogical === bursts.U) { state := report }
     }
     is(report) {
       assert(!failed, "Data or response check failed")
-      assert(awCount === bCount && arCount === rTransactions && awCount === arCount,
-        "Incorrect verified physical counts")
-      assert(wCount === totalBeats && rCount === totalBeats, "Incorrect beat counts")
+      assert(arCount === rTransactions && rCount === totalBeats,
+        "Incorrect final read counts")
+      when(mode =/= 1.U) {
+        assert(awCount === bCount && awCount === arCount,
+          "Incorrect verified write counts")
+        assert(wCount === totalBeats, "Incorrect write beat count")
+      }.otherwise {
+        assert(awCount === 0.U && wCount === 0.U,
+          "Unexpected measured writes")
+      }
       state := advance
     }
     is(advance) {
@@ -260,11 +349,14 @@ class DDRU200Perf extends Module {
   io.pressure := false.B // No intentional receiver backpressure in mapping comparison.
   io.writeCycles := writeCycles
   io.readCycles := readCycles
-  io.writeLatencySum := 0.U; io.readLatencySum := 0.U; io.readServiceSum := 0.U
+  io.writeLatencySum := 0.U
+  io.readLatencySum := readLatencySum
+  io.readServiceSum := readServiceSum
   io.awStalls := awStalls; io.wStalls := wStalls; io.bStalls := bStalls
   io.arStalls := arStalls; io.rStalls := rStalls
   io.strideBytes := strideBytes
   io.burstBytes := burstBytes
   io.totalBeats := totalBeats
-  io.readTransactions := rTransactions
+  io.testMode := mode
+  io.readTransactions := measuredReadTransactions
 }

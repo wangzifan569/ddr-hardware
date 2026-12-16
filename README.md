@@ -26,21 +26,28 @@ The corresponding data processing scripts, experiment results, and plotting inst
   - [src/connection/](common/src/connection/): Connection and routing components.
   - [sv/TESTER.sv](common/sv/TESTER.sv): Shared verification component.
   - [tb/](common/tb/): Shared testbench examples.
-- [ip/](ip/): IP configurations copied from the working U200 board project.
-  - [DDR4_mig_blackbox/DDR4_mig_blackbox.xci](ip/DDR4_mig_blackbox/DDR4_mig_blackbox.xci): DDR4 memory controller.
-  - [ila_u200_status_inner/ila_u200_status_inner.xci](ip/ila_u200_status_inner/ila_u200_status_inner.xci): ILA for capturing test status and counters.
-  - [vio_u200_control_inner/vio_u200_control_inner.xci](ip/vio_u200_control_inner/vio_u200_control_inner.xci): VIO for controlling the test.
-- [constraints/](constraints/): Board constraints.
-  - [u200_board_clock.xdc](constraints/u200_board_clock.xdc): Differential board clock pins and input clock timing.
-  - [u200_clock_route.xdc](constraints/u200_clock_route.xdc): Implementation clock-routing constraint.
+- [U200 Tcl scripts](ddr/) recreate the DDR4 controller, ILA and VIO.
+- [Board measurements](ddr/results/U200_results.csv) cover 12 configurations.
+
+- [ddr/constraints/](ddr/constraints/): Board constraints.
+  - [u200_board_clock.xdc](ddr/constraints/u200_board_clock.xdc): Differential board clock pins and input clock timing.
+  - [u200_clock_route.xdc](ddr/constraints/u200_clock_route.xdc): Implementation clock-routing constraint.
 - [.gitignore](.gitignore): Excludes generated RTL, build caches, and FPGA build products from normal Git tracking.
 
 ## DDR example project
 
 ### Workflow
 
-The original Vivado project has been tested on the U200 board. In a separate project created from this repository, RTL generation, source and constraint import, IP output generation, and Vivado syntax checking have completed successfully. Synthesis, implementation, timing closure, and board operation of this recreated project have not yet been verified.
+Vivado 2025.1 generated output products for all three IPs in a fresh U200 project using the Tcl files below. The clean build passed Vivado syntax checking and 15 synthetic AXI simulation cases. These tests check functional behavior and counters. Synthesis, implementation, timing closure and board testing of the rebuilt design remain unverified.
 
+To repeat these checks after step 4, run the following from the repository root with Vivado 2025.1 on PATH. The simulation script expects the installation under /tools/Xilinx/2025.1/Vivado. The Tcl script creates a separate project in ./project, so use a fresh directory without an existing project there.
+
+```bash
+python3 ddr/verify_perf_modes.py
+vivado -mode batch -source ddr/verify_release.tcl
+```
+
+Look for U200_MODES_SIM_PASS cases=15 and CHECK_COMPLETE and review the Vivado log for errors.
 
 #### 1. Prepare the tools
 
@@ -152,31 +159,27 @@ ddr/U200BoardTop.sv
 
 Include any additional RTL files required by the generated design. Avoid adding both the unprocessed and processed versions of the same module.
 
-#### 6. Import the IP configurations
+#### 6. Recreate the IP
 
-Add these three XCI files to the Vivado project:
+In the Vivado Tcl console, set the repository path and run these commands once in the new project. Use the supplied scripts even if Python also printed debug commands. Creating the same module twice causes a conflict.
 
-```text
-ip/DDR4_mig_blackbox/DDR4_mig_blackbox.xci
-ip/ila_u200_status_inner/ila_u200_status_inner.xci
-ip/vio_u200_control_inner/vio_u200_control_inner.xci
+```tcl
+set repo /path/to/ddr-hardware
+set_property BOARD_PART xilinx.com:au200:part0:1.3 [current_project]
+source [file join $repo ddr create_ila.tcl]
+source [file join $repo ddr create_vio.tcl]
+source [file join $repo ddr create_ddr4.tcl]
+report_ip_status
+generate_target all [get_ips]
 ```
-
-Use **Add Sources → Add or Create Design Sources** and copy the IP sources into the new project.
-
-Review **Report IP Status** and generate the required IP output products.
-
-The XCI files retain configuration information from the original board project, including generated-output paths. Check these paths and resolve any IP status or missing-file issues before synthesis.
-
-The `-t` option in the Python script prints an alternative way to create debug IP. When importing the supplied ILA and VIO XCI files, do not also run commands that create duplicate IP with the same names.
 
 #### 7. Add the constraints and set the top module
 
 Add the following files through **Add Sources → Add or Create Constraints**:
 
 ```text
-constraints/u200_board_clock.xdc
-constraints/u200_clock_route.xdc
+ddr/constraints/u200_board_clock.xdc
+ddr/constraints/u200_clock_route.xdc
 ```
 
 Use these constraint settings:
@@ -219,14 +222,17 @@ Program the U200 through Vivado Hardware Manager using the bitstream and its mat
 
 #### VIO controls
 
-The `vio_u200_control_inner` instance provides two 1-bit outputs:
+The `vio_u200_control_inner` instance provides five outputs:
 
 | VIO port | Signal | Function |
 | --- | --- | --- |
 | `probe_out0` | `runEnable` | `0`: hold the performance test in reset; `1`: enable the test |
 | `probe_out1` | `resetDDR` | `1`: assert DDR controller reset; `0`: release manual reset |
+| `probe_out2` | `burstSelect` | 2 bits, burst bytes = 64 × 2^index (0–3) |
+| `probe_out3` | `strideSelect` | 4 bits, stride bytes = 64 × 2^index (0–10) |
+| `probe_out4` | `modeSelect` | 0 mixed, 1 read, 2 write |
 
-Commit each VIO output change to the device. Editing a displayed value alone may not apply it.
+Set all selectors while runEnable is low and keep them stable during the run. Commit each VIO output change to the device. Editing a displayed value alone may not apply it.
 
 The run signal passes through two synchronization stages in the DDR user clock domain before reaching the test logic.
 
@@ -248,6 +254,9 @@ The `ila_u200_status_inner` instance uses the DDR user clock and captures the fo
 | `probe9` | `strideBytes` | 32 bits |
 | `probe10` | `totalBeats` | 32 bits |
 | `probe11` | `readTransactions` | 32 bits |
+| `probe12` | `readLatencySum` | 64 bits |
+| `probe13` | `readServiceSum` | 64 bits |
+| `probe14` | `testMode` | 2 bits |
 
 The supplied ILA configuration uses a capture depth of 1024 samples and six input pipeline stages. Allow for this observation latency when interpreting captured transitions.
 
@@ -282,21 +291,19 @@ Set `runEnable = 0` and commit to reset the performance test. Re-arm the ILA, th
 
 A DDR controller reset is not required for every repeat while calibration remains complete and the controller is operating normally.
 
-### Recorded experiment configuration
+### U200 board measurements
 
-The recorded U200 board experiments use:
+[Results](ddr/results/U200_results.csv) include mixed, read-only and write-only measurements for 256 and 512 byte bursts. Each burst size uses a matching stride and a 65536 byte stride. All 12 rows come from ILA CSV captures. GBps300MHz gives combined bandwidth in GB/s. The baseline column uses the earlier run and deltaPercent gives the percentage change. Rates and times assume 300 MHz. Empty latency fields indicate no measured reads. See [capture helpers](ddr/results/U200_capture.tcl) for the hardware manager procedure.
 
-| Parameter | Value |
-| --- | --- |
-| Address mapping | RCB |
-| AXI data width | 512 bits |
-| Burst size | 512 bytes |
-| Burst count | 512 per direction |
-| Tested strides | 512 bytes and 65536 bytes |
-| Traffic | Mixed reads and writes |
-| Verification | Data checking |
+Run only on an idle, dedicated test board. Tests write DDR memory. In Vivado Hardware Manager, verify the target and MIG calibration. From the repository root in the Tcl Console, run the following commands one at a time. Replace TARGET_PATH with the exact target printed by the first command after checking the board identity.
 
-These values describe the recorded experiments. Check the hardware source parameters before generating a new design.
+```tcl
+current_hw_target
+source ddr/results/U200_capture.tcl
+u200_capture [file join [pwd] captures_[clock seconds]] {TARGET_PATH} 1 12
+```
+
+Use the original probe order and HEX or UNSIGNED display. The helper saves raw captures and a verification log. The summary CSV is prepared separately.
 
 ## Acknowledgements
 
@@ -305,5 +312,7 @@ This project builds on the following codebases:
 - [lbx1282/ddr](https://github.com/lbx1282/ddr): Original DDR project used as the starting point for this work.
 - [carlzhang4/common](https://github.com/carlzhang4/common): Shared Chisel components included in the `common/` directory.
 - [RC4ML/chisel-template](https://github.com/RC4ML/chisel-template): Chisel project template and build infrastructure.
+
+
 
 

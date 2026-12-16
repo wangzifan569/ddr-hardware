@@ -21,8 +21,11 @@ class DDRU200Top extends RawModule {
 
   val runEnable = Wire(UInt(1.W))
   val resetDDR = Wire(UInt(1.W))
+  val modeSelect = Wire(UInt(2.W))
+  val burstSelect = Wire(UInt(2.W))
+  val strideSelect = Wire(UInt(4.W))
   val vio_u200_control =
-    Module(new vio_u200_control(Seq(runEnable, resetDDR)))
+    Module(new vio_u200_control(Seq(runEnable, resetDDR, burstSelect, strideSelect, modeSelect)))
   vio_u200_control.connect(refClock)
 
   val powerReset = withClockAndReset(refClock, false.B) {
@@ -42,9 +45,19 @@ class DDRU200Top extends RawModule {
     RegNext(first, false.B)
   }
 
+  // Set parameters while runEnable=0, then leave them stable.
+  // The bundled configuration settles before runEnable is asserted.
+  val configSync = withClockAndReset(userClock, userReset) {
+    val first = RegNext(Cat(modeSelect, strideSelect, burstSelect), 0.U(8.W))
+    RegNext(first, 0.U(8.W))
+  }
+
   val perf = withClockAndReset(userClock, userReset || !runSync) {
     Module(new DDRU200Perf)
   }
+  perf.io.modeSelect := configSync(7, 6)
+  perf.io.burstSelect := configSync(1, 0)
+  perf.io.strideSelect := configSync(5, 2)
   perf.io.axi <> DDR0.io.axi
 
   val ila_u200_status = Module(new ila_u200_status(Seq(
@@ -59,7 +72,10 @@ class DDRU200Top extends RawModule {
     perf.io.burstBytes,
     perf.io.strideBytes,
     perf.io.totalBeats,
-    perf.io.readTransactions
+    perf.io.readTransactions,
+    perf.io.readLatencySum,
+    perf.io.readServiceSum,
+    perf.io.testMode
   )))
   ila_u200_status.connect(userClock)
 }
