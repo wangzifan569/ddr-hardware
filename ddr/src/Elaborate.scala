@@ -14,6 +14,8 @@ object elaborate extends App {
 
 	args(0) match{
 		case "DDRU200Top" =>
+            val ilaStages = args.lift(1).map(_.toInt).getOrElse(6)
+            require(ilaStages >= 0, "ILA pipeline stages must be non-negative")
             stage.execute(arr,Seq(ChiselGeneratorAnnotation(() => new DDRU200Top()),dir))
             // Keep the board-specific Vivado settings in one place.
             val ipTcl = """# Self-contained IP setup for a new Vivado 2025.1 U200 project.
@@ -36,7 +38,7 @@ set ila_u200_status_inner [create_ip -name ila -vendor xilinx.com -library ip -v
 # User Parameters
 set_property -dict [list \
   CONFIG.C_DATA_DEPTH {1024} \
-  CONFIG.C_INPUT_PIPE_STAGES {6} \
+  CONFIG.C_INPUT_PIPE_STAGES {@ILA_STAGES@} \
   CONFIG.C_NUM_OF_PROBES {15} \
   CONFIG.C_PROBE0_WIDTH {1} \
   CONFIG.C_PROBE10_WIDTH {32} \
@@ -121,7 +123,7 @@ report_ip_status
 generate_target all [get_ips $u200_ips]
 """
             java.nio.file.Files.write(java.nio.file.Paths.get("Verilog", "DDRU200Top_ips.tcl"),
-              ipTcl.getBytes(java.nio.charset.StandardCharsets.UTF_8))
+              ipTcl.replace("@ILA_STAGES@", ilaStages.toString).getBytes(java.nio.charset.StandardCharsets.UTF_8))
             ()
         case "DDRTOP" => stage.execute(arr,Seq(ChiselGeneratorAnnotation(() => new DDRTOP()),dir))
 		case _ => println("Module match failed!")
