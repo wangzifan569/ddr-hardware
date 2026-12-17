@@ -121,7 +121,7 @@ The script invokes the Mill `ddr.run` target with `DDRU200Top` as the generation
 - Chisel elaboration output is written under `Verilog/`.
 - Processed RTL is written under `generated/rtl/`.
 - `-p` enables post-processing, including debug wrapper generation.
-- With `-p`, `-t` prints the IP setup script emitted by Chisel elaboration. Run the saved file in place so it can locate the three Tcl templates in `ddr/`.
+- With `-p`, `-t` prints the IP setup script emitted by Chisel elaboration. The ILA, VIO and DDR4 creation commands are embedded in `ddr/src/Elaborate.scala` and emitted to `Verilog/DDRU200Top_ips.tcl`.
 
 Check the command output for compilation errors and confirm that the processed `DDRU200Top.sv` has been generated before continuing.
 
@@ -161,7 +161,7 @@ Include any additional RTL files required by the generated design. Avoid adding 
 
 #### 6. Recreate the IP
 
-Run once in a fresh U200 project. The generated entry point loads the existing ILA, VIO and DDR4 scripts. Do not run those scripts separately.
+Run once in a fresh U200 project. The generated Tcl contains all three IP configurations. Do not also run the standalone scripts.
 
 ```tcl
 set repo /path/to/ddr-hardware
@@ -307,6 +307,7 @@ This project builds on the following codebases:
 - [lbx1282/ddr](https://github.com/lbx1282/ddr): Original DDR project used as the starting point for this work.
 - [carlzhang4/common](https://github.com/carlzhang4/common): Shared Chisel components included in the `common/` directory.
 - [RC4ML/chisel-template](https://github.com/RC4ML/chisel-template): Chisel project template and build infrastructure.
+
 
 
 
