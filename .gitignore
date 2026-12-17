@@ -12,6 +12,7 @@ __pycache__/
 *.pyc
 
 # Vivado temporary files
+/project/
 .Xil/
 *.jou
 *.log

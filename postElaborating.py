@@ -311,7 +311,13 @@ except:
     print("No txt file to be deleted")
 
 print("Running mill " + chiselProjectName+" " + moduleName)
-p = subprocess.Popen(["mill", chiselProjectName + ".run", moduleName])
+cmd = ["mill", chiselProjectName + ".run", moduleName]
+if projectName == "ddr" and moduleName == "DDRU200Top":
+    delay = config[projectName].get("moniterDelay", 6)
+    if type(delay) is not int or delay < 0:
+        sys.exit("ddr.moniterDelay must be a non-negative integer")
+    cmd.append(str(delay))
+p = subprocess.Popen(cmd)
 p.wait()
 ret = p.returncode
 

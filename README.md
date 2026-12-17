@@ -26,7 +26,7 @@ The corresponding data processing scripts, experiment results, and plotting inst
   - [src/connection/](common/src/connection/): Connection and routing components.
   - [sv/TESTER.sv](common/sv/TESTER.sv): Shared verification component.
   - [tb/](common/tb/): Shared testbench examples.
-- [U200 Tcl scripts](ddr/) recreate the DDR4 controller, ILA and VIO.
+- [Elaborate.scala](ddr/src/Elaborate.scala) emits one Tcl script to recreate the DDR4 controller, ILA and VIO.
 - [Board measurements](ddr/results/U200_results.csv) cover 12 configurations.
 
 - [ddr/constraints/](ddr/constraints/): Board constraints.
@@ -38,9 +38,9 @@ The corresponding data processing scripts, experiment results, and plotting inst
 
 ### Workflow
 
-Vivado 2025.1 generated output products for all three IPs in a fresh U200 project using the Tcl files below. The clean build passed Vivado syntax checking and 15 synthetic AXI simulation cases. These tests check functional behavior and counters. Synthesis, implementation, timing closure and board testing of the rebuilt design remain unverified.
+Vivado 2025.1 generated output products for all three IPs in a fresh U200 project using the generated IP script. The clean build passed Vivado syntax checking and 15 synthetic AXI simulation cases. These tests check functional behavior and counters. Synthesis, implementation, timing closure and board testing of the rebuilt design remain unverified.
 
-To repeat these checks after step 4, run the following from the repository root with Vivado 2025.1 on PATH. The simulation script expects the installation under /tools/Xilinx/2025.1/Vivado. The Tcl script creates a separate project in ./project, so use a fresh directory without an existing project there.
+To repeat these checks after step 4, run the following from the repository root with Vivado 2025.1 on PATH. Source the settings64.sh file from your Vivado installation first so that xvlog, xelab and xsim are on PATH. The first verification uses ./project. Later runs create separate verify_* directories inside it and preserve earlier runs.
 
 ```bash
 python3 ddr/verify_perf_modes.py
@@ -76,8 +76,6 @@ git clone https://github.com/wangzifan569/ddr-hardware.git
 cd ddr-hardware
 ```
 
-Access to the private repository requires GitHub authentication.
-
 The repository includes the shared `common/` sources, so a separate submodule download is not required.
 
 #### 3. Check the generation configuration
@@ -96,7 +94,7 @@ The repository already includes `config.json`:
 ```
 
 - `destSrcPath` specifies the destination for processed RTL.
-- `moniterDelay` configures the ILA input pipeline stages when generating debug IP Tcl.
+- `moniterDelay` sets the U200 ILA input pipeline stages (default 6). The Python launcher passes this value as the second argument to ddr.run. Regenerate the Tcl after changing it.
 - `projectGeneration` selects the FPGA generation used by the script.
 - `destIPRepoPath` is retained by the configuration interface; the current script does not automatically import or generate Vivado IP at this path.
 
@@ -161,7 +159,7 @@ Include any additional RTL files required by the generated design. Avoid adding 
 
 #### 6. Recreate the IP
 
-Run once in a fresh U200 project. The generated Tcl contains all three IP configurations. Do not also run the standalone scripts.
+Run once in a fresh U200 project. The generated Tcl contains all three IP configurations. The generated script is self-contained.
 
 ```tcl
 set repo /path/to/ddr-hardware
