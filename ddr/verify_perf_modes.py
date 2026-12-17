@@ -3,7 +3,8 @@
 Independent, synthetic AXI slave test. This does not model DDR timing.
 """
 from pathlib import Path
-import os
+import shutil
+import tempfile
 import re
 import subprocess
 import sys
@@ -238,22 +239,22 @@ def main():
     repo = Path.cwd()
     if not (repo / 'ddr/src/DDRU200Perf.scala').is_file():
         raise RuntimeError('Run this script from the ddr-hardware directory')
-    work = Path('/tmp') / ('u200_modes_sim_' + datetime.now().strftime('%Y%m%d_%H%M%S_%f'))
+    missing = [name for name in ('xvlog', 'xelab', 'xsim') if not shutil.which(name)]
+    if missing:
+        raise RuntimeError('Source Vivado settings64.sh first. Missing on PATH: ' + ', '.join(missing))
+    work = Path(tempfile.gettempdir()) / ('u200_modes_sim_' + datetime.now().strftime('%Y%m%d_%H%M%S_%f'))
     prepare(repo, work)
     print('Simulation directory:', work, flush=True)
-    binary = Path('/tools/Xilinx/2025.1/Vivado/bin')
     stages = [
-        ('compile', [str(binary / 'xvlog'), '-sv', 'DDRU200Perf.sv', 'tb_u200_modes.sv']),
-        ('elaborate', [str(binary / 'xelab'), 'work.tb_u200_modes', '-s', 'u200_modes_sim']),
-        ('simulate', [str(binary / 'xsim'), 'u200_modes_sim', '-R']),
+        ('compile', ['xvlog', '-sv', 'DDRU200Perf.sv', 'tb_u200_modes.sv']),
+        ('elaborate', ['xelab', 'work.tb_u200_modes', '-s', 'u200_modes_sim']),
+        ('simulate', ['xsim', 'u200_modes_sim', '-R']),
     ]
-    env = os.environ.copy()
-    env['PATH'] = str(binary) + os.pathsep + env.get('PATH', '')
     for name, cmd in stages:
         log = work / (name + '.log')
         print('Running:', name, flush=True)
         with log.open('w') as output:
-            result = subprocess.run(cmd, cwd=work, env=env, stdout=output, stderr=subprocess.STDOUT)
+            result = subprocess.run(cmd, cwd=work, stdout=output, stderr=subprocess.STDOUT)
         text = log.read_text(errors='replace')
         if result.returncode or re.search(r'(?im)^\s*(?:FATAL_ERROR:|Fatal:|ERROR:)', text):
             print('\n'.join(text.splitlines()[-35:]))
