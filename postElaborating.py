@@ -284,6 +284,16 @@ def post_run():
         wrapperStr+= generate_wrapper(moniter)
     append_to_sv(wrapperStr)
 
+    if projectName == "ddr" and moduleName == "DDRU200Top":
+        if showTCL:
+            # Use the board configuration instead of creating ILA/VIO twice.
+            with open("Verilog/DDRU200Top_ips.tcl", encoding="utf-8") as f:
+                print(f.read())
+            print("Vivado: source [file join $repo Verilog DDRU200Top_ips.tcl]")
+        os.makedirs(destSrcPath, exist_ok=True)
+        replace_print()
+        return
+
     for moniter in moniters:
         tcl = generate_tcl(moniter)
         if showTCL:
@@ -306,7 +316,8 @@ p.wait()
 ret = p.returncode
 
 if ret != 0:
-    print("Mill compiling error!")
+    sys.exit("Mill compiling error!")
 else:
     if postRun == True:
         post_run()
+

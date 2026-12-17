@@ -9,7 +9,7 @@ The corresponding data processing scripts, experiment results, and plotting inst
 ## Repository structure
 
 - [build.sc](build.sc): Mill build definition. It declares the `common`, `ddr`, and `project_foo` modules. The DDR RTL generation flow uses the `ddr` module.
-- [postElaborating.py](postElaborating.py): Invokes Chisel elaboration, post-processes the generated SystemVerilog, and prints Tcl commands for debug IP creation when requested.
+- [postElaborating.py](postElaborating.py): Invokes Chisel elaboration, post-processes the generated SystemVerilog, and prints the U200 IP setup Tcl when requested.
 - [config.json](config.json): Output paths and debug configuration used by the generation script.
 - [ddr/](ddr/): DDR hardware source code.
   - [src/Elaborate.scala](ddr/src/Elaborate.scala): RTL generation entry point, including the `DDRU200Top` and `DDRTOP` targets.
@@ -121,7 +121,7 @@ The script invokes the Mill `ddr.run` target with `DDRU200Top` as the generation
 - Chisel elaboration output is written under `Verilog/`.
 - Processed RTL is written under `generated/rtl/`.
 - `-p` enables post-processing, including debug wrapper generation.
-- `-t` prints the debug IP creation Tcl commands.
+- With `-p`, `-t` prints the IP setup script emitted by Chisel elaboration. Run the saved file in place so it can locate the three Tcl templates in `ddr/`.
 
 Check the command output for compilation errors and confirm that the processed `DDRU200Top.sv` has been generated before continuing.
 
@@ -161,16 +161,11 @@ Include any additional RTL files required by the generated design. Avoid adding 
 
 #### 6. Recreate the IP
 
-In the Vivado Tcl console, set the repository path and run these commands once in the new project. Use the supplied scripts even if Python also printed debug commands. Creating the same module twice causes a conflict.
+Run once in a fresh U200 project. The generated entry point loads the existing ILA, VIO and DDR4 scripts. Do not run those scripts separately.
 
 ```tcl
 set repo /path/to/ddr-hardware
-set_property BOARD_PART xilinx.com:au200:part0:1.3 [current_project]
-source [file join $repo ddr create_ila.tcl]
-source [file join $repo ddr create_vio.tcl]
-source [file join $repo ddr create_ddr4.tcl]
-report_ip_status
-generate_target all [get_ips]
+source [file join $repo Verilog DDRU200Top_ips.tcl]
 ```
 
 #### 7. Add the constraints and set the top module
@@ -312,6 +307,8 @@ This project builds on the following codebases:
 - [lbx1282/ddr](https://github.com/lbx1282/ddr): Original DDR project used as the starting point for this work.
 - [carlzhang4/common](https://github.com/carlzhang4/common): Shared Chisel components included in the `common/` directory.
 - [RC4ML/chisel-template](https://github.com/RC4ML/chisel-template): Chisel project template and build infrastructure.
+
+
 
 
 
